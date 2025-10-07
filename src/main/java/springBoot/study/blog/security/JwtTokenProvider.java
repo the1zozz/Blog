@@ -1,73 +1,72 @@
 package springBoot.study.blog.security;
 
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.Jwt;
+import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.UnsupportedJwtException;
-import io.jsonwebtoken.io.Decoders;
-import io.jsonwebtoken.security.Keys;
-import io.jsonwebtoken.security.MalformedKeyException;
-import io.jsonwebtoken.security.UnsupportedKeyException;
+import io.jsonwebtoken.SignatureAlgorithm;
+import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpStatus;
-import org.springframework.security.core.Authentication;
-import org.springframework.stereotype.Component;
-import springBoot.study.blog.exception.BlogAPIException;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.stereotype.Service;
 
-import javax.crypto.SecretKey;
 import java.security.Key;
 import java.util.Date;
-@Component
+import java.util.HashMap;
+import java.util.Map;
+import java.util.function.Function;
+
+@Service
+@RequiredArgsConstructor
 public class JwtTokenProvider {
-    @Value("${app.jwt-secret}")
-    private String secret;
-    @Value("${app.jwt-expiration-milliseconds}")
+   private final Key signingKey;
+    @Value("${security.jwt.expiration-time}")
     private long expiration;
 
-    public String createToken(Authentication authentication) {
-        String username = authentication.getName();
-        Date now = new Date();
-        Date expiryDate = new Date(now.getTime() + expiration);
-        String token = Jwts.builder()
-                .subject(username)
-                .issuedAt(new Date())
-                .expiration(expiryDate)
-                .signWith(getKey())
+    // Method 1: Generate token with just user details
+    public String generateToken(UserDetails userDetails) {
+        return generateToken(new HashMap<>(), userDetails);
+    }
+    // Method 2: Generate token with custom claims and user details
+    public String generateToken(Map<String, Object> extraClaims, UserDetails userDetails) {
+        long now = System.currentTimeMillis();
+        return Jwts.builder()
+                .setClaims(extraClaims)
+                .setSubject(userDetails.getUsername())
+                .setIssuedAt(new Date(now))
+                .setExpiration(new Date(now + expiration))
+                .signWith(signingKey, SignatureAlgorithm.HS256)
                 .compact();
-        return token;
     }
 
-    private Key getKey() {
-       return Keys.hmacShaKeyFor(Decoders.BASE64.decode(secret)) ;
+    public boolean isTokenValid(String token, UserDetails userDetails) {
+        String username = extractClaim(token, Claims::getSubject);
+        return username.equals(userDetails.getUsername()) && !isTokenExpired(token);
     }
 
-    public String getUsernameFromToken(String token) {
-      return   Jwts.parser()
-                .verifyWith((SecretKey) getKey())
+    // A generic method to extract any claim from a token
+    public <T> T extractClaim(String token, Function<Claims, T> resolver) {
+        Claims claims = Jwts.parserBuilder()
+                .setSigningKey(signingKey)
                 .build()
-                .parseSignedClaims(token)
-                .getPayload()
-                .getSubject();
+                .parseClaimsJws(token)
+                .getBody();
+        return resolver.apply(claims);
+    }
+    private boolean isTokenExpired(String token) {
+        return extractClaim(token, Claims::getExpiration).before(new Date());
     }
 
-    public boolean validateToken(String token) {
-       try {
-           Jwts.parser()
-                   .verifyWith((SecretKey) getKey())
-                   .build().parse(token);
-           return true;
-       }
-       catch (MalformedKeyException malformedKeyException) {
-           throw new BlogAPIException(HttpStatus.BAD_REQUEST , "Invalid JWT token");
-       }catch (ExpiredJwtException expiredJwtException){
-           throw new BlogAPIException(HttpStatus.BAD_REQUEST , "Expired JWT token");
-       }catch (IllegalArgumentException illegalArgumentException){
-           throw new BlogAPIException(HttpStatus.BAD_REQUEST , " JWT claims is null or empty");
-       }catch (UnsupportedJwtException unsupportedJwtException){
-           throw new BlogAPIException(HttpStatus.BAD_REQUEST , "Unsupported JWT token");
-       }
-
-
+    // Extracting the username claim (which is stored as the 'subject' claim)
+    public String extractUsername(String token) {
+        return extractClaim(token, Claims::getSubject);
     }
 
+    public String extractRefreshTokenId(String token) {
+        return extractClaim(token, claims -> claims.get("refreshTokenId").toString());
+    }
+
+    public Date getExpirationTime() {
+        return new Date(System.currentTimeMillis() + expiration);
+    }
 }
+
+
