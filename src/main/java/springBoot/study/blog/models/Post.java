@@ -47,7 +47,4 @@ public class Post {
     private String updatedBy ;
     @LastModifiedDate
     private LocalDateTime lastUpdatedDate ;
-
-
-
 }

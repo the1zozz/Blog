@@ -39,6 +39,4 @@ public class PostDtoRequest {
             description = "Post category id"
     )
     private long categoryId ;
-
-
 }
